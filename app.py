@@ -3248,6 +3248,7 @@ elif st.session_state.pagina_atual == "Gestão de Riscos":
                                                     "consequencia": e_cons,
                                                     "probabilidade": e_prob,
                                                     "impacto": e_imp,
+                                                    "nivel_risco": e_prob * e_imp,
                                                     "gestor_risco": e_resp,
                                                     "situacao_status": e_sit,
                                                     "periodicidade_revisao": e_periodicidade,
@@ -3565,8 +3566,10 @@ elif st.session_state.pagina_atual == "Gestão de Riscos":
                         try:
                             upd_reav_risco = {
                                 "probabilidade": p_nova,
-                                "impacto": i_novo
+                                "impacto": i_novo,
+                                "nivel_risco": novo_nivel_calc
                             }
+
                             # Se o risco já está Monitorado, renova o prazo da próxima revisão para o próximo ciclo
                             if risco_obj.get("situacao_status") == "Monitorado":
                                 nova_dt_rev = calcular_nova_data_revisao(risco_obj.get("periodicidade_revisao"))
