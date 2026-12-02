@@ -223,15 +223,18 @@ def calcular_exposicao_agregada(
 # ============================================================
 
 def buscar_dados_contratos_ufsm_comprasgov(callback_progresso=None):
-
-    import streamlit as st
+    def registrar_progresso(mensagem):
+        if callback_progresso:
+            callback_progresso(mensagem)
+        else:
+            print(mensagem)
 
     def registrar_status(texto):
         if callback_progresso:
             callback_progresso(texto)
         else:
             try:
-                st.write(texto)
+                registrar_progresso(texto)
             except Exception:
                 pass
 
