@@ -365,6 +365,115 @@ def init_supabase():
 
 supabase = init_supabase()
 
+import threading
+
+@st.cache_resource
+def obter_estado_sync_pncp():
+    return {
+        "rodando": False,
+        "concluido": False,
+        "sucesso": None,
+        "progresso": "",
+        "mensagem": ""
+    }
+
+def executar_sync_pncp_background(integracao_id, usuario_id, usuario_nome, usuario_email, unidade_sigla):
+    estado = obter_estado_sync_pncp()
+    estado["rodando"] = True
+    estado["concluido"] = False
+    estado["progresso"] = "Iniciando consulta ao PNCP (leva em torno de 8 minutos)..."
+    estado["mensagem"] = ""
+
+    try:
+        # Instancia cliente isolado na thread para evitar concorrência HTTP com a navegação do usuário
+        url_sb = st.secrets["SUPABASE_URL"].strip().rstrip('/')
+        if url_sb.endswith("/rest/v1"):
+            url_sb = url_sb[:-8]
+        supabase_bg = create_client(url_sb, st.secrets["SUPABASE_KEY"].strip())
+
+        sucesso, quantidade_contratos, valor_global_total, msg = buscar_dados_contratos_ufsm_comprasgov(
+            callback_progresso=lambda txt: estado.update({"progresso": txt})
+        )
+
+        if not sucesso:
+            estado["sucesso"] = False
+            estado["mensagem"] = msg
+            return
+
+        valor_global_formatado = (
+            f"R$ {valor_global_total:,.2f}"
+            .replace(",", "X")
+            .replace(".", ",")
+            .replace("X", ".")
+        )
+
+        ticket_medio = (
+            valor_global_total / quantidade_contratos
+            if quantidade_contratos > 0
+            else 0
+        )
+
+        ticket_medio_formatado = (
+            f"R$ {ticket_medio:,.2f}"
+            .replace(",", "X")
+            .replace(".", ",")
+            .replace("X", ".")
+        )
+
+        data_medicao = datetime.now(timezone.utc).isoformat()
+
+        # 1. Grava a medição na tabela historico_kri
+        supabase_bg.table("historico_kri").insert({
+            "integracao_id": integracao_id,
+            "valor_principal": quantidade_contratos,
+            "valor_secundario": valor_global_total,
+            "data_medicao": data_medicao
+        }).execute()
+
+        # 2. Atualiza os dados da integração
+        dados_compartilhados = (
+            f"{quantidade_contratos}|"
+            f"{valor_global_formatado}|"
+            f"{ticket_medio_formatado}"
+        )
+
+        supabase_bg.table("integracoes_sistemas").update({
+            "dados_compartilhados": dados_compartilhados,
+            "ultima_sincronizacao": data_medicao
+        }).eq("id", integracao_id).execute()
+
+        # 3. Log de auditoria
+        try:
+            fuso_br = timezone(timedelta(hours=-3))
+            supabase_bg.table("logs_auditoria").insert({
+                "usuario_id": usuario_id,
+                "usuario_nome": usuario_nome,
+                "usuario_email": usuario_email,
+                "unidade_sigla": unidade_sigla,
+                "acao": "SINCRONIZACAO_KRI_PNCP",
+                "detalhes": (
+                    f"Sincronização de contratos vigentes realizada via PNCP/Compras.gov (UFSM). "
+                    f"Contratos: {quantidade_contratos}, Valor Total: {valor_global_formatado}, Ticket Médio: {ticket_medio_formatado}"
+                ),
+                "ip_origem": "background-worker",
+                "data_hora": datetime.now(fuso_br).isoformat()
+            }).execute()
+        except Exception:
+            pass
+
+        estado["sucesso"] = True
+        estado["mensagem"] = (
+            f"Sincronização concluída! Contratos vigentes: {int(quantidade_contratos)} | "
+            f"Valor Total: {valor_global_formatado} | Ticket Médio: {ticket_medio_formatado}. ({msg})"
+        )
+
+    except Exception as e:
+        estado["sucesso"] = False
+        estado["mensagem"] = f"Erro durante a sincronização com o PNCP: {e}"
+    finally:
+        estado["rodando"] = False
+        estado["concluido"] = True
+
 # ---------------------------------------------------------
 # HELPER REGISTRADOR DE CONTROLE DE ACESSOS
 # ---------------------------------------------------------
@@ -915,15 +1024,16 @@ def tela_login():
                                     <h2 style="color: #002147; letter-spacing: 4px;">{codigo_otp}</h2>
                                     <p>Se você não solicitou a alteração, ignore este e-mail.</p>
                                     """
-                                    
-                                    sucesso_envio = enviar_email_notificacao_siger([email_clean], assunto, corpo_html)
+
+                                    sucesso_envio, msg_erro_envio = enviar_email_notificacao_siger([email_clean], assunto, corpo_html)
                                     
                                     if sucesso_envio:
                                         st.session_state.recup_passo = 2
                                         st.success("✅ Código de verificação enviado para o seu e-mail!")
                                         st.rerun()
                                     else:
-                                        st.error("⚠️ Falha ao enviar e-mail. Verifique a configuração do servidor SMTP em Administração.")
+                                        st.error(f"⚠️ Falha ao enviar e-mail: {msg_erro_envio}")
+
                                 else:
                                     st.error("E-mail não encontrado ou usuário inativo.")
                             except Exception as e:
@@ -987,6 +1097,26 @@ if "alertas_semanais_verificados" not in st.session_state:
 # Exibe aviso imediato na tela se algum item foi salvo/reativado com prazo <= 14 dias
 if "alerta_prazo_curto" in st.session_state:
     st.warning(st.session_state.pop("alerta_prazo_curto"))
+
+estado_pncp = obter_estado_sync_pncp()
+if estado_pncp["rodando"]:
+    col_p1, col_p2 = st.columns([6, 1])
+    with col_p1:
+        st.info(f"⏳ **Sincronização PNCP rodando em segundo plano...** ({estado_pncp['progresso']}) — Pode navegar normalmente pelo sistema.")
+    with col_p2:
+        if st.button("🔄 Ver status", key="btn_status_pncp", use_container_width=True):
+            st.rerun()
+elif estado_pncp["concluido"]:
+    col_p1, col_p2 = st.columns([6, 1])
+    with col_p1:
+        if estado_pncp["sucesso"]:
+            st.success(f"✅ {estado_pncp['mensagem']}")
+        else:
+            st.error(f"⚠️ {estado_pncp['mensagem']}")
+    with col_p2:
+        if st.button("✖ Fechar", key="btn_fechar_pncp", use_container_width=True):
+            estado_pncp["concluido"] = False
+            st.rerun()
 
 # ---------------------------------------------------------
 # HELPER DE PERMISSÕES (RBAC DINÂMICO)
@@ -1673,7 +1803,7 @@ if st.sidebar.button("🚪 Sair / Logout", use_container_width=True, key="btn_lo
 # ---------------------------------------------------------
 # PÁGINA: INÍCIO
 # ---------------------------------------------------------
-elif st.session_state.pagina_atual == "Início":
+if st.session_state.pagina_atual == "Início":
     if url_logo_instituicao:
         col_t1, col_t2 = st.columns([3, 1])
         with col_t1:
@@ -1801,152 +1931,32 @@ elif st.session_state.pagina_atual == "Integrações Institucionais":
 
         st.divider()
 
-        # Botão de sincronização dos contratos vigentes da UFSM
-        if st.button("🔄 Sincronizar Contratos Vigentes da UFSM", type="primary"):
+        # Botão de sincronização em segundo plano
+        estado_pncp = obter_estado_sync_pncp()
 
-            with st.spinner("Consultando contratos vigentes do PNCP..."):
-
-                (
-                    sucesso,
-                    quantidade_contratos,
-                    valor_global_total,
-                    msg
-                ) = buscar_dados_contratos_ufsm_comprasgov()
-
-                if sucesso:
-
-                    # Confere se a integração está cadastrada
-                    if not dados_salvos or not dados_salvos.get("id"):
-                        st.error(
-                            "A integração Compras.gov.br / PNCP "
-                            "não foi localizada na tabela integracoes_sistemas."
-                        )
-                        st.stop()
-
-                    integracao_id = dados_salvos["id"]
-
-                    # Formatação dos valores para apresentação
-                    valor_global_formatado = (
-                        f"R$ {valor_global_total:,.2f}"
-                        .replace(",", "X")
-                        .replace(".", ",")
-                        .replace("X", ".")
-                    )
-
-                    ticket_medio = (
-                        valor_global_total / quantidade_contratos
-                        if quantidade_contratos > 0
-                        else 0
-                    )
-
-                    ticket_medio_formatado = (
-                        f"R$ {ticket_medio:,.2f}"
-                        .replace(",", "X")
-                        .replace(".", ",")
-                        .replace("X", ".")
-                    )
-
-                    # -------------------------------------------------
-                    # 1. Grava a medição na tabela historico_kri
-                    # -------------------------------------------------
-
-                    try:
-
-                        from datetime import datetime, timezone
-
-                        data_medicao = datetime.now(
-                            timezone.utc
-                        ).isoformat()
-
-                        supabase.table("historico_kri").insert({
-                            "integracao_id": integracao_id,
-                            "valor_principal": quantidade_contratos,
-                            "valor_secundario": valor_global_total,
-                            "data_medicao": data_medicao
-                        }).execute()
-
-                        st.success(
-                            "Medição registrada com sucesso na tabela historico_kri."
-                        )
-
-                    except Exception as e:
-
-                        st.error(
-                            f"Erro ao gravar a medição no histórico: {e}"
-                        )
-                        st.stop()
-
-                    # -------------------------------------------------
-                    # 2. Atualiza os dados da integração
-                    # -------------------------------------------------
-
-                    try:
-
-                        dados_compartilhados = (
-                            f"{quantidade_contratos}|"
-                            f"{valor_global_formatado}|"
-                            f"{ticket_medio_formatado}"
-                        )
-
-                        supabase.table("integracoes_sistemas").update({
-                            "dados_compartilhados": dados_compartilhados,
-                            "ultima_sincronizacao": data_medicao
-                        }).eq("id", integracao_id).execute()
-
-                        # AUDITORIA: Registro de log de sincronização do KRI
-                        registrar_log_auditoria(
-                            acao="SINCRONIZACAO_KRI_PNCP",
-                            detalhes=(
-                                f"Sincronização de contratos vigentes realizada via PNCP/Compras.gov (UFSM). "
-                                f"Contratos: {quantidade_contratos}, Valor Total: {valor_global_formatado}, Ticket Médio: {ticket_medio_formatado}"
-                            )
-                        )
-
-                    except Exception as e:
-
-                        st.warning(
-                            "A medição foi gravada no histórico, mas não "
-                            f"foi possível atualizar os dados da integração: {e}"
-                        )
-
-                    # Guarda os resultados para apresentação
-                    st.session_state["quantidade_contratos_pncp"] = quantidade_contratos
-                    st.session_state["valor_global_contratos_pncp"] = valor_global_total
-                    st.session_state["msg_pncp"] = msg
-
-                    st.rerun()
-
-                else:
-                    st.error(f"⚠️ {msg}")
-
-
-        # Exibição dos resultados da consulta
-        if "quantidade_contratos_pncp" in st.session_state:
-
-            st.divider()
-            st.subheader("📊 Contratos vigentes da UFSM - PNCP")
-
-            col1, col2 = st.columns(2)
-
-            with col1:
-                st.metric(
-                    label="Quantidade de contratos vigentes",
-                    value=f"{int(st.session_state['quantidade_contratos_pncp']):,}".replace(",", ".")
+        if st.button("🔄 Sincronizar Contratos Vigentes da UFSM", type="primary", disabled=estado_pncp["rodando"]):
+            if not dados_salvos or not dados_salvos.get("id"):
+                st.error(
+                    "A integração Compras.gov.br / PNCP "
+                    "não foi localizada na tabela integracoes_sistemas."
                 )
-
-            with col2:
-                st.metric(
-                    label="Valor global dos contratos vigentes",
-                    value=(
-                        "R$ "
-                        + f"{st.session_state['valor_global_contratos_pncp']:,.2f}"
-                        .replace(",", "X")
-                        .replace(".", ",")
-                        .replace("X", ".")
-                    )
+            else:
+                t = threading.Thread(
+                    target=executar_sync_pncp_background,
+                    args=(
+                        dados_salvos["id"],
+                        usr_atual.get("id"),
+                        usr_atual.get("nome", "Sistema"),
+                        usr_atual.get("email", "sistema@siger.local"),
+                        usr_atual.get("unidade")
+                    ),
+                    daemon=True
                 )
+                t.start()
+                st.rerun()
 
-            st.caption(st.session_state.get("msg_pncp", ""))
+        if estado_pncp["rodando"]:
+            st.info(f"⏳ Sincronizando em segundo plano: **{estado_pncp['progresso']}**. Você pode navegar para outras telas enquanto o processo finaliza.")
 
 # ---------------------------------------------------------
 # PÁGINA: ADMINISTRAÇÃO DO SISTEMA
@@ -5156,12 +5166,12 @@ elif st.session_state.pagina_atual == "Dashboards":
                                 ]
                                 
                                 # Seleção de colunas relevantes para exibição rápida
-                                colunas_exibir = [c for c in ["id", "evento", "categoria", "nivel_risco", "situacao_status"] if c in df_riscos_crit_unid.columns]
+                                colunas_exibir = [c for c in ["id", "evento", "nome_categoria", "nivel_risco", "situacao_status"] if c in df_riscos_crit_unid.columns]
                                 st.dataframe(
                                     df_riscos_crit_unid[colunas_exibir].rename(columns={
                                         "id": "ID",
                                         "evento": "Evento de Risco",
-                                        "categoria": "Categoria",
+                                        "nome_categoria": "Categoria",
                                         "nivel_risco": "Nível",
                                         "situacao_status": "Status"
                                     }),
@@ -5181,13 +5191,14 @@ elif st.session_state.pagina_atual == "Dashboards":
                             # Sub-expander por unidade (2º Nível)
                             with st.expander(f"⚠️ **{u_nome}**: Exposição Agregada totalizando ∑ {soma_exp} pontos", expanded=False):
                                 df_riscos_exp_unid = df_r_filtrado[df_r_filtrado["unidade"] == u_nome]
-                                
-                                colunas_exibir = [c for c in ["id", "evento", "categoria", "nivel_risco", "situacao_status"] if c in df_riscos_exp_unid.columns]
+
+
+                                colunas_exibir = [c for c in ["id", "evento", "nome_categoria", "nivel_risco", "situacao_status"] if c in df_riscos_crit_unid.columns]
                                 st.dataframe(
-                                    df_riscos_exp_unid[colunas_exibir].rename(columns={
+                                    df_riscos_crit_unid[colunas_exibir].rename(columns={
                                         "id": "ID",
                                         "evento": "Evento de Risco",
-                                        "categoria": "Categoria",
+                                        "nome_categoria": "Categoria",
                                         "nivel_risco": "Nível",
                                         "situacao_status": "Status"
                                     }),
