@@ -107,7 +107,8 @@ def calcular_icp(df_acoes: pd.DataFrame) -> float:
     if df_acoes.empty:
         return 100.0  # Sem ações concluídas assume 100% de conformidade padrão
 
-    df_concluidas = df_acoes[df_acoes['status'] == 'Concluída'] if 'status' in df_acoes.columns else df_acoes
+    col_status = 'status_acao' if 'status_acao' in df_acoes.columns else 'status'
+    df_concluidas = df_acoes[df_acoes[col_status] == 'Concluída'] if col_status in df_acoes.columns else pd.DataFrame()
     
     total_concluidas = len(df_concluidas)
     if total_concluidas == 0:
@@ -116,13 +117,13 @@ def calcular_icp(df_acoes: pd.DataFrame) -> float:
     if 'concluida_no_prazo' in df_concluidas.columns:
         concluidas_no_prazo = df_concluidas['concluida_no_prazo'].sum()
     else:
-        # Fallback de verificação comparando data_conclusao_efetiva vs previsao_conclusao
+        # Fallback de verificação comparando data_conclusao_efetiva vs previsao_data_conclusao
         def no_prazo(row):
             efetiva = row.get('data_conclusao_efetiva')
-            prevista = row.get('previsao_conclusao')
-            if pd.isna(efetiva) or efetiva is None:
+            prevista = row.get('previsao_data_conclusao') or row.get('previsao_conclusao')
+            if pd.isna(efetiva) or efetiva is None or pd.isna(prevista) or prevista is None:
                 return True
-            return efetiva <= prevista
+            return str(efetiva)[:10] <= str(prevista)[:10]
 
         concluidas_no_prazo = df_concluidas.apply(no_prazo, axis=1).sum()
 
@@ -221,9 +222,18 @@ def calcular_exposicao_agregada(
 # 4. CONSULTA DE CONTRATOS VIGENTES DO PNCP - UFSM
 # ============================================================
 
-def buscar_dados_contratos_ufsm_comprasgov():
+def buscar_dados_contratos_ufsm_comprasgov(callback_progresso=None):
 
     import streamlit as st
+
+    def registrar_status(texto):
+        if callback_progresso:
+            callback_progresso(texto)
+        else:
+            try:
+                st.write(texto)
+            except Exception:
+                pass
 
     URL = "https://pncp.gov.br/api/consulta/v1/contratos"
     CNPJ_UFSM = "95591764000105"
@@ -289,7 +299,7 @@ def buscar_dados_contratos_ufsm_comprasgov():
 
                     espera = tentativa * 5
 
-                    st.warning(
+                    registrar_status(
                         f"Instabilidade no PNCP: HTTP "
                         f"{resposta.status_code}. "
                         f"Período {periodo}, página {pagina}. "
@@ -417,7 +427,7 @@ def buscar_dados_contratos_ufsm_comprasgov():
             pagina += 1
 
         # Exibe o indicador de sucesso com ✅ para cada período finalizado
-        st.write(f"✅ Sincronizado PNCP: {periodo}")
+        registrar_status(f"✅ Sincronizado PNCP: {periodo}")
 
         data_inicio = data_fim + timedelta(days=1)
 
