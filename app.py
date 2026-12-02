@@ -381,7 +381,7 @@ def executar_sync_pncp_background(integracao_id, usuario_id, usuario_nome, usuar
     estado = obter_estado_sync_pncp()
     estado["rodando"] = True
     estado["concluido"] = False
-    estado["progresso"] = "Iniciando consulta ao PNCP (leva em torno de 8 minutos)..."
+    estado["progresso"] = "Iniciando consulta ao PNCP..."
     estado["mensagem"] = ""
 
     try:
@@ -1844,7 +1844,7 @@ elif st.session_state.pagina_atual == "Integrações Institucionais":
     st.title("🔗 Central de Conexões (KRI)")
     st.caption("Interoperabilidade entre o SIGER e sistemas governamentais e institucionais para alimentação de indicadores dinâmicos de risco.")
 
-    tab_vis, tab_test = st.tabs(["🏛️ Sistemas e Conectores Institucionais", "🧪 Testar Integração em Tempo Real (UFSM)"])
+    tab_vis, tab_test = st.tabs(["🏛️ Sistemas e Conectores Institucionais", "🧪 Integração em Tempo Real (UFSM)"])
 
     with tab_vis:
         try:
