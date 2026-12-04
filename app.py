@@ -867,7 +867,7 @@ st.markdown("""
         background-color: #f8fafc;
     }
     .risk-matrix-table th.row-header {
-        text-align: right;
+        text-align: center;
         padding-right: 8px;
     }
     .cell-green { background-color: #28a745; color: white; font-weight: bold; }
@@ -1440,19 +1440,19 @@ def recalcular_e_atualizar_status_risco(risco_id):
         st.error(f"Erro ao recalcular status do risco: {e}")
 
 LABELS_PROBABILIDADE_MATRIZ = {
-    5: "5 (Muito Alto)",
-    4: "4 (Alto)",
-    3: "3 (Médio)",
-    2: "2 (Baixo)",
-    1: "1 (Muito Baixo)"
+    5: "Muito Alto<br>5",
+    4: "Alto<br>4",
+    3: "Médio<br>3",
+    2: "Baixo<br>2",
+    1: "Muito Baixo<br>1"
 }
 
 LABELS_IMPACTO_MATRIZ = {
-    1: "1 (Muito Baixo)",
-    2: "2 (Baixo)",
-    3: "3 (Médio)",
-    4: "4 (Alto)",
-    5: "5 (Muito Alto)"
+    1: "Muito Baixo<br>1",
+    2: "Baixo<br>2",
+    3: "Médio<br>3",
+    4: "Alto<br>4",
+    5: "Muito Alto<br>5"
 }
 
 # ---------------------------------------------------------
