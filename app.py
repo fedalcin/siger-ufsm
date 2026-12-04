@@ -851,12 +851,24 @@ st.markdown("""
         border-collapse: collapse;
         text-align: center;
         font-size: 0.82rem;
+        table-layout: fixed;
     }
     .risk-matrix-table td, .risk-matrix-table th {
         border: 2px solid #ffffff;
-        padding: 10px 4px;
+        padding: 8px 4px;
         height: 52px;
         vertical-align: middle;
+    }
+    .risk-matrix-table th {
+        font-size: 0.72rem;
+        line-height: 1.15;
+        font-weight: 700;
+        color: #1e293b;
+        background-color: #f8fafc;
+    }
+    .risk-matrix-table th.row-header {
+        text-align: right;
+        padding-right: 8px;
     }
     .cell-green { background-color: #28a745; color: white; font-weight: bold; }
     .cell-yellow { background-color: #ffc107; color: #333; font-weight: bold; }
@@ -1427,6 +1439,22 @@ def recalcular_e_atualizar_status_risco(risco_id):
     except Exception as e:
         st.error(f"Erro ao recalcular status do risco: {e}")
 
+LABELS_PROBABILIDADE_MATRIZ = {
+    5: "5 (Praticamente certo)",
+    4: "4 (Muito provável)",
+    3: "3 (Provável)",
+    2: "2 (Pouco provável)",
+    1: "1 (Raro)"
+}
+
+LABELS_IMPACTO_MATRIZ = {
+    1: "1 (Muito Baixo)",
+    2: "2 (Baixo)",
+    3: "3 (Médio)",
+    4: "4 (Alto)",
+    5: "5 (Muito Alto)"
+}
+
 # ---------------------------------------------------------
 # RENDERIZADOR DA MATRIZ DE RISCO 5X5 INDIVIDUAL
 # ---------------------------------------------------------
@@ -1439,23 +1467,25 @@ def renderizar_matriz_risco_5x5(prob_alvo, imp_alvo, risco_id):
         ["cell-red", "cell-red", "cell-red", "cell-red", "cell-red"]
     ]
 
-    html_code = """
+    cabecalho_impacto = "".join(
+        f'<th style="width: 15.6%;">{LABELS_IMPACTO_MATRIZ[i]}</th>'
+        for i in range(1, 6)
+    )
+
+    html_code = f"""
     <table class="risk-matrix-table">
         <thead>
             <tr>
-                <th style="width: 15%;">P \\ I</th>
-                <th style="width: 17%;">1 (Muito Baixo)</th>
-                <th style="width: 17%;">2 (Baixo)</th>
-                <th style="width: 17%;">3 (Médio)</th>
-                <th style="width: 17%;">4 (Alto)</th>
-                <th style="width: 17%;">5 (Muito Alto)</th>
+                <th style="width: 22%;">Probabilidade \\ Impacto</th>
+                {cabecalho_impacto}
             </tr>
         </thead>
         <tbody>
     """
 
     for prob_idx in range(5, 0, -1):
-        html_code += f"<tr><th>{prob_idx}</th>"
+        rotulo_p = LABELS_PROBABILIDADE_MATRIZ[prob_idx]
+        html_code += f'<tr><th class="row-header">{rotulo_p}</th>'
         for imp_idx in range(1, 6):
             cor_classe = matriz_cores[prob_idx - 1][imp_idx - 1]
             eh_selecionado = (prob_idx == prob_alvo and imp_idx == imp_alvo)
@@ -1493,23 +1523,25 @@ def renderizar_matriz_risco_5x5_consolidada(df_riscos_filtrados):
             i = max(1, min(5, i))
             contagem_celulas[(p, i)] = contagem_celulas.get((p, i), 0) + 1
 
-    html_code = """
+    cabecalho_impacto = "".join(
+        f'<th style="width: 15.6%;">{LABELS_IMPACTO_MATRIZ[i]}</th>'
+        for i in range(1, 6)
+    )
+
+    html_code = f"""
     <table class="risk-matrix-table">
         <thead>
             <tr>
-                <th style="width: 15%;">P \\ I</th>
-                <th style="width: 17%;">1 (Muito Baixo)</th>
-                <th style="width: 17%;">2 (Baixo)</th>
-                <th style="width: 17%;">3 (Médio)</th>
-                <th style="width: 17%;">4 (Alto)</th>
-                <th style="width: 17%;">5 (Muito Alto)</th>
+                <th style="width: 22%;">Probabilidade \\ Impacto</th>
+                {cabecalho_impacto}
             </tr>
         </thead>
         <tbody>
     """
 
     for prob_idx in range(5, 0, -1):
-        html_code += f"<tr><th>{prob_idx}</th>"
+        rotulo_p = LABELS_PROBABILIDADE_MATRIZ[prob_idx]
+        html_code += f'<tr><th class="row-header">{rotulo_p}</th>'
         for imp_idx in range(1, 6):
             cor_classe = matriz_cores[prob_idx - 1][imp_idx - 1]
             qtd = contagem_celulas.get((prob_idx, imp_idx), 0)
