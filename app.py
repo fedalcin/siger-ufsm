@@ -1440,11 +1440,11 @@ def recalcular_e_atualizar_status_risco(risco_id):
         st.error(f"Erro ao recalcular status do risco: {e}")
 
 LABELS_PROBABILIDADE_MATRIZ = {
-    5: "5 (Praticamente certo)",
-    4: "4 (Muito provável)",
-    3: "3 (Provável)",
-    2: "2 (Pouco provável)",
-    1: "1 (Raro)"
+    5: "5 (Muito Alto)",
+    4: "4 (Alto)",
+    3: "3 (Médio)",
+    2: "2 (Baixo)",
+    1: "1 (Muito Baixo)"
 }
 
 LABELS_IMPACTO_MATRIZ = {
