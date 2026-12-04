@@ -1656,15 +1656,135 @@ def renderizar_timeline_risco(risco_id):
 
     for ev in eventos:
         dt_fmt = formatar_data_hora_br(ev["data"]) if ev["data"] != "1970-01-01T00:00:00" else "Data não registrada"
-        ic = icones_map.get(ev["tipo"], "🔹")
         
         st.markdown(f"""
             <div class="timeline-item">
-                <div class="timeline-header">{ic} {ev['titulo']}</div>
+                <div class="timeline-header">{ev['titulo']}</div>
                 <div class="timeline-date">🗓️ {dt_fmt} | {ev['sub']}</div>
                 <div class="timeline-body">{ev['corpo']}</div>
             </div>
         """, unsafe_allow_html=True)
+
+def renderizar_timeline_acao_caixa_entrada(risco_id, numero_sequencial, dados_risco):
+    tab_tl_acao, tab_ctx_risco = st.tabs([
+        f"⚡ Linha do Tempo da Ação nº {numero_sequencial}",
+        f"🛡️ Risco #{risco_id} e Outras Ações"
+    ])
+
+    # ---------------------------------------------------------
+    # ABA 1: HISTÓRICO EXCLUSIVO DA AÇÃO SELECIONADA
+    # ---------------------------------------------------------
+    with tab_tl_acao:
+        st.markdown(f"#### 🕒 Histórico da Ação nº {numero_sequencial} (Risco #{risco_id})")
+        eventos_acao = []
+
+        # 1. Movimentações exclusivas desta ação
+        try:
+            res_mov = supabase.table("movimentacoes_acoes")\
+                .select("*")\
+                .eq("risco_id", risco_id)\
+                .eq("numero_sequencial", numero_sequencial)\
+                .execute()
+            for m in (res_mov.data or []):
+                st_ant = m.get('status_anterior') or 'Início'
+                pct = m.get('percentual_conclusao') if m.get('percentual_conclusao') is not None else 0
+                eventos_acao.append({
+                    "data": m.get("data_movimentacao"),
+                    "titulo": f"⚡ Atualização da Ação nº {numero_sequencial} | Avanço ({pct}%)",
+                    "sub": f"Unidade: {m.get('unidade_responsavel') or '-'} | Status: {st_ant} ➔ {m.get('status_novo')} | Responsável: {m.get('usuario_responsavel')}",
+                    "corpo": m.get("descricao_avanco") or "Avanço registrado."
+                })
+        except Exception:
+            pass
+
+        # 2. Tramitações e Marcos Gerais do Risco pertinentes a esta ação
+        try:
+            res_tram = supabase.table("tramitacoes")\
+                .select("*")\
+                .eq("risco_id", risco_id)\
+                .execute()
+            
+            import re
+            for t in (res_tram.data or []):
+                obs = t.get("parecer_observacao") or ""
+                # Verifica se a tramitação cita explicitamente outra ação (ex: "Ação nº 4")
+                mencoes_acoes = re.findall(r"Ação\s*nº\s*(\d+)", obs, flags=re.IGNORECASE)
+                if mencoes_acoes and str(numero_sequencial) not in mencoes_acoes:
+                    continue  # Ignora tramitações exclusivas de outras ações irmãs
+
+                eventos_acao.append({
+                    "data": t.get("data_tramitacao"),
+                    "titulo": f"💬 Tramitação: {t.get('unidade_origem')} ➔ {t.get('unidade_destino')}",
+                    "sub": f"Remetente: {t.get('usuario_remetente')}",
+                    "corpo": obs or "Sem parecer cadastrado."
+                })
+        except Exception:
+            pass
+
+        for e in eventos_acao:
+            if not e["data"]:
+                e["data"] = "1970-01-01T00:00:00"
+
+        eventos_acao.sort(key=lambda x: x["data"], reverse=True)
+
+        if not eventos_acao:
+            st.info(f"Nenhuma movimentação registrada especificamente para a Ação nº {numero_sequencial}.")
+        else:
+            for ev in eventos_acao:
+                dt_fmt = formatar_data_hora_br(ev["data"]) if ev["data"] != "1970-01-01T00:00:00" else "Data não registrada"
+                st.markdown(f"""
+                    <div class="timeline-item">
+                        <div class="timeline-header">{ev['titulo']}</div>
+                        <div class="timeline-date">🗓️ {dt_fmt} | {ev['sub']}</div>
+                        <div class="timeline-body">{ev['corpo']}</div>
+                    </div>
+                """, unsafe_allow_html=True)
+
+    # ---------------------------------------------------------
+    # ABA 2: VISÃO PARALELA DO RISCO E DEMAIS AÇÕES VINCULADAS
+    # ---------------------------------------------------------
+    with tab_ctx_risco:
+        p_r = int(dados_risco.get("probabilidade") or 1)
+        i_r = int(dados_risco.get("impacto") or 1)
+        n_r = int(dados_risco.get("nivel_risco") or (p_r * i_r))
+        cor_r = "🔴 Crítico" if n_r >= 15 else "🟡 Médio" if n_r >= 8 else "🟢 Baixo"
+
+        st.markdown(f"#### 🛡️ Resumo do Risco #{risco_id}")
+        st.info(
+            f"**Evento:** {dados_risco.get('evento', '-')}\n\n"
+            f"**Unidade Gestora:** `{dados_risco.get('unidade', '-')}` | "
+            f"**Gestor:** `{dados_risco.get('gestor_risco', '-')}` | "
+            f"**Nível:** `{n_r}` ({cor_r}) | "
+            f"**Situação:** `{dados_risco.get('situacao_status', '-')}`"
+        )
+
+        st.markdown("#### 📋 Outras Ações do Mesmo Risco (Andamento Paralelo)")
+        try:
+            res_outras = supabase.table("acoes_tratamento")\
+                .select("numero_sequencial, acao, unidade_responsavel, nome_responsavel_implementacao, status_acao, percentual_execucao, previsao_data_conclusao")\
+                .eq("risco_id", risco_id)\
+                .neq("numero_sequencial", numero_sequencial)\
+                .order("numero_sequencial")\
+                .execute()
+            outras_acoes = res_outras.data or []
+
+            if not outras_acoes:
+                st.caption("Este risco possui apenas esta ação cadastrada.")
+            else:
+                for oa in outras_acoes:
+                    pct_oa = int(oa.get("percentual_execucao") or 0)
+                    st_oa = oa.get("status_acao") or "Pendente"
+                    prazo_oa = formatar_data_br(oa.get("previsao_data_conclusao"))
+                    with st.container(border=True):
+                        st.markdown(f"**Ação nº {oa['numero_sequencial']}:** {oa.get('acao', '-')}")
+                        st.caption(
+                            f"🏢 **Unidade:** `{oa.get('unidade_responsavel', '-')}` | "
+                            f"👤 **Responsável:** {oa.get('nome_responsavel_implementacao', '-')} | "
+                            f"📌 **Status:** `{st_oa}` ({pct_oa}%) | "
+                            f"📅 **Prazo:** {prazo_oa}"
+                        )
+        except Exception as e:
+            st.error(f"Erro ao carregar ações paralelas do risco: {e}")
 
 # ---------------------------------------------------------
 # BARRA LATERAL (USER INFO & MENU EXPANSÍVEL DINÂMICO)
@@ -2950,14 +3070,14 @@ elif st.session_state.pagina_atual == "Caixa de Entrada":
                                                     "usuario_responsavel": resp_final_b
                                                 }
                                                 supabase.table("movimentacoes_acoes").insert(mov_b).execute()
-
                                                 tram_b = {
                                                     "risco_id": r_id,
                                                     "unidade_origem": unidade_ativa,
                                                     "unidade_destino": unid_dest_b,
                                                     "usuario_remetente": remetente_txt,
-                                                    "parecer_observacao": parecer_b.strip()
+                                                    "parecer_observacao": f"[Ação nº {seq}] {parecer_b.strip()}"
                                                 }
+
                                                 supabase.table("tramitacoes").insert(tram_b).execute()
 
                                                 recalcular_e_atualizar_status_risco(r_id)
@@ -3073,11 +3193,11 @@ elif st.session_state.pagina_atual == "Caixa de Entrada":
                                             st.rerun()
                                         except Exception as e_enc:
                                             st.error(f"Erro ao encerrar risco: {e_enc}")
-             
+
                 with col_btn_wf4:
                     pop_hist = st.popover("🕒 Linha do Tempo")
                     with pop_hist:
-                        renderizar_timeline_risco(r_id)
+                        renderizar_timeline_acao_caixa_entrada(r_id, seq, dados_risco)
 
     with tab_pend:
         renderizar_lista_demandas(demandas_pendentes, exibe_badge_nova=True)
