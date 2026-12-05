@@ -1697,7 +1697,7 @@ def renderizar_timeline_acao_caixa_entrada(risco_id, numero_sequencial, dados_ri
         except Exception:
             pass
 
-        # 2. Tramitações e Marcos Gerais do Risco pertinentes a esta ação
+        # 2. Tramitações explicitamente vinculadas a esta ação (e marcos formais do risco)
         try:
             res_tram = supabase.table("tramitacoes")\
                 .select("*")\
@@ -1707,14 +1707,23 @@ def renderizar_timeline_acao_caixa_entrada(risco_id, numero_sequencial, dados_ri
             import re
             for t in (res_tram.data or []):
                 obs = t.get("parecer_observacao") or ""
-                # Verifica se a tramitação cita explicitamente outra ação (ex: "Ação nº 4")
                 mencoes_acoes = re.findall(r"Ação\s*nº\s*(\d+)", obs, flags=re.IGNORECASE)
-                if mencoes_acoes and str(numero_sequencial) not in mencoes_acoes:
-                    continue  # Ignora tramitações exclusivas de outras ações irmãs
+                eh_marco_geral = (
+                    obs.startswith("Registro inicial")
+                    or obs.startswith("🔒 ENCERRAMENTO FORMAL")
+                )
+
+                # Só exibe se citar esta ação específica OU for marco geral de criação/encerramento do risco
+                if str(numero_sequencial) in mencoes_acoes:
+                    titulo_tram = f"💬 Tramitação da Ação nº {numero_sequencial}: {t.get('unidade_origem')} ➔ {t.get('unidade_destino')}"
+                elif eh_marco_geral:
+                    titulo_tram = f"📌 Marco do Risco #{risco_id}: {t.get('unidade_origem')} ➔ {t.get('unidade_destino')}"
+                else:
+                    continue
 
                 eventos_acao.append({
                     "data": t.get("data_tramitacao"),
-                    "titulo": f"💬 Tramitação: {t.get('unidade_origem')} ➔ {t.get('unidade_destino')}",
+                    "titulo": titulo_tram,
                     "sub": f"Remetente: {t.get('usuario_remetente')}",
                     "corpo": obs or "Sem parecer cadastrado."
                 })
