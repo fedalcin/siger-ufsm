@@ -3057,6 +3057,8 @@ elif st.session_state.pagina_atual == "Caixa de Entrada":
                                                 resp_final_b = resp_dest_b
                                                 email_user_b = None if resp_final_b == "Toda a Unidade" else resp_final_b
 
+                                                unidade_origem_real = acao_item.get("unidade_responsavel") or unidade_ativa
+
                                                 upd_b = {
                                                     "status_acao": st_tram_b,
                                                     "percentual_execucao": pct_tram_b,
@@ -3068,25 +3070,14 @@ elif st.session_state.pagina_atual == "Caixa de Entrada":
 
                                                 supabase.table("acoes_tratamento").update(upd_b).eq("risco_id", r_id).eq("numero_sequencial", seq).execute()
 
-                                                mov_b = {
-                                                    "risco_id": r_id,
-                                                    "numero_sequencial": seq,
-                                                    "status_anterior": status_ac,
-                                                    "status_novo": st_tram_b,
-                                                    "descricao_avanco": parecer_b.strip(),
-                                                    "percentual_conclusao": pct_tram_b,
-                                                    "unidade_responsavel": unid_dest_b,
-                                                    "usuario_responsavel": resp_final_b
-                                                }
-                                                supabase.table("movimentacoes_acoes").insert(mov_b).execute()
+                                                # Grava apenas em tramitacoes (sem duplicar em movimentacoes_acoes)
                                                 tram_b = {
                                                     "risco_id": r_id,
-                                                    "unidade_origem": unidade_ativa,
+                                                    "unidade_origem": unidade_origem_real,
                                                     "unidade_destino": unid_dest_b,
                                                     "usuario_remetente": remetente_txt,
                                                     "parecer_observacao": f"[Ação nº {seq}] {parecer_b.strip()}"
                                                 }
-
                                                 supabase.table("tramitacoes").insert(tram_b).execute()
 
                                                 recalcular_e_atualizar_status_risco(r_id)
@@ -3850,8 +3841,15 @@ elif st.session_state.pagina_atual == "Gestão de Riscos":
                                             
                                             idx_carater = ["Preventivo", "Corretivo", "Compensatório"].index(carater) if carater in ["Preventivo", "Corretivo", "Compensatório"] else 0
                                             edit_carater = st.selectbox("Caráter da Ação", ["Preventivo", "Corretivo", "Compensatório"], index=idx_carater)
-                                            
+
                                             edit_obj = st.text_area("Objetivo da Ação", value=acao_item['objetivo_acao'])
+
+                                            res_un_ed = supabase.table("unidades").select("sigla").order("sigla").execute().data or []
+                                            opts_un_ed = [u["sigla"] for u in res_un_ed] if res_un_ed else [acao_item['unidade_responsavel']]
+                                            unid_ant_ac = acao_item.get('unidade_responsavel')
+                                            idx_un_ed = opts_un_ed.index(unid_ant_ac) if unid_ant_ac in opts_un_ed else 0
+                                            edit_unid_ac = st.selectbox("Unidade Responsável", options=opts_un_ed, index=idx_un_ed)
+
                                             edit_resp = st.text_input("Responsável pela Implementação", value=acao_item['nome_responsavel_implementacao'])
                                             edit_como = st.text_area("Como será Implementada", value=acao_item['como_sera_implementada'])
                                             
@@ -3869,11 +3867,22 @@ elif st.session_state.pagina_atual == "Gestão de Riscos":
                                                         "acao": edit_nome_ac,
                                                         "carater_acao": edit_carater,
                                                         "objetivo_acao": edit_obj,
+                                                        "unidade_responsavel": edit_unid_ac,
                                                         "nome_responsavel_implementacao": edit_resp,
                                                         "como_sera_implementada": edit_como,
                                                         "previsao_data_inicio": edit_dt_i.strftime("%Y-%m-%d"),
                                                         "previsao_data_conclusao": edit_dt_f.strftime("%Y-%m-%d")
                                                     }).eq("risco_id", r_id).eq("numero_sequencial", seq).execute()
+
+                                                    # Garante continuidade A -> B se a unidade foi trocada na edição
+                                                    if unid_ant_ac and edit_unid_ac != unid_ant_ac:
+                                                        supabase.table("tramitacoes").insert({
+                                                            "risco_id": r_id,
+                                                            "unidade_origem": unid_ant_ac,
+                                                            "unidade_destino": edit_unid_ac,
+                                                            "usuario_remetente": usr_atual["nome"],
+                                                            "parecer_observacao": f"[Ação nº {seq}] Redirecionamento administrativo de unidade responsável (novo responsável: {edit_resp})."
+                                                        }).execute()
 
                                                     aviso_ed_ac = verificar_prazo_curto_ao_salvar("Ação de Tratamento", f"alerta_prazo_acao_{r_id}_{seq}", edit_dt_f.strftime("%Y-%m-%d"), f"Risco #{r_id} / Ação {seq}")
                                                     if aviso_ed_ac:
@@ -4032,7 +4041,7 @@ elif st.session_state.pagina_atual == "Gestão de Riscos":
                                         "unidade_origem": unidade_origem_risco or unidade_resp_sel,
                                         "unidade_destino": unidade_resp_sel,
                                         "usuario_remetente": usr_atual["nome"],
-                                        "parecer_observacao": f"Ação nº {prox_seq} registrada e atribuída à unidade {unidade_resp_sel} ({nome_resp_final})."
+                                        "parecer_observacao": f"[Ação nº {prox_seq}] Registrada e atribuída à unidade {unidade_resp_sel} ({nome_resp_final})."
                                     }
                                     supabase.table("tramitacoes").insert(dados_tramitacao_acao).execute()
 
