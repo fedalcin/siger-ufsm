@@ -4881,28 +4881,58 @@ elif st.session_state.pagina_atual == "Dashboards":
                 # COLUNA 2: EVOLUÇÃO HISTÓRICA DAS AVALIAÇÕES
                 with col_sec2:
                     st.markdown("### 📈 Evolução das Avaliações")
+                    import plotly.express as px
                     
                     if not df_hist_eval.empty:
                         df_chart = df_hist_eval.copy()
                         col_dt = 'created_at' if 'created_at' in df_chart.columns else 'data_avaliacao'
                         
-                        df_chart['datetime_parsed'] = pd.to_datetime(df_chart[col_dt], errors='coerce')
-                        df_chart = df_chart.sort_values(by='datetime_parsed', ascending=True)
-                        
-                        df_chart['Data'] = df_chart['datetime_parsed'].dt.strftime('%d/%m/%Y %H:%M')
-                        df_chart_display = df_chart[['Data', 'nivel_risco']].rename(
-                            columns={'nivel_risco': 'Nível de Risco'}
-                        ).set_index('Data')
-                        
-                        st.line_chart(df_chart_display['Nível de Risco'])
+                        # Converte respeitando fuso horário e formatos variados (ISO8601)
+                        df_chart['datetime_parsed'] = pd.to_datetime(df_chart[col_dt], format='ISO8601', utc=True, errors='coerce')
+                        if 'id' in df_chart.columns:
+                            df_chart = df_chart.sort_values(by=['datetime_parsed', 'id'], ascending=[True, True])
+                        else:
+                            df_chart = df_chart.sort_values(by='datetime_parsed', ascending=True)
+
+                        # Converte para horário de Brasília (UTC-3) antes de formatar
+                        df_chart['datetime_br'] = df_chart['datetime_parsed'].dt.tz_convert('America/Sao_Paulo')
+                        df_chart['Data'] = df_chart['datetime_br'].dt.strftime('%d/%m/%Y %H:%M')
+
+                        fig_eval = px.line(
+                            df_chart,
+                            x='Data',
+                            y='nivel_risco',
+                            labels={'nivel_risco': 'Nível de Risco', 'Data': 'Data/Hora'},
+                            markers=True
+                        )
+                        fig_eval.update_traces(line_color='#002147', line_width=2.5)
+                        fig_eval.update_layout(
+                            margin=dict(l=10, r=10, t=10, b=10),
+                            xaxis=dict(type='category', categoryorder='array', categoryarray=df_chart['Data'].tolist(), tickangle=-90),
+                            yaxis=dict(range=[0, 26], dtick=5),
+                            hovermode="x unified"
+                        )
+                        st.plotly_chart(fig_eval, use_container_width=True)
                     else:
                         st.caption("Sem histórico de reavaliações. Ponto inicial:")
                         data_ident_str = formatar_data_br(risco_obj.get('data_identificacao'))
                         df_ponto_unico = pd.DataFrame({
                             "Data": [data_ident_str],
                             "Nível de Risco": [nivel_val]
-                        }).set_index("Data")
-                        st.line_chart(df_ponto_unico)
+                        })
+                        fig_unico = px.line(
+                            df_ponto_unico,
+                            x='Data',
+                            y='Nível de Risco',
+                            markers=True
+                        )
+                        fig_unico.update_traces(line_color='#002147', line_width=2.5)
+                        fig_unico.update_layout(
+                            margin=dict(l=10, r=10, t=10, b=10),
+                            xaxis=dict(type='category'),
+                            yaxis=dict(range=[0, 26], dtick=5)
+                        )
+                        st.plotly_chart(fig_unico, use_container_width=True)
 
                 # COLUNA 3 (OPCIONAL): EVOLUÇÃO HISTÓRICA DO INDICADOR (KRI)
                 if col_sec3 and id_kri_conectado:
